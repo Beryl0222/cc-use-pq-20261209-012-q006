@@ -77,6 +77,19 @@ export class Loads {
     if(mode==="board") handle(this.array(this.used,trip),use,segment,1);
   }
 
+  /**
+   * 补记已经现场发生、但资料迟到的真实乘车：原预留可能已按未到释放并被
+   * 其他票重新承诺，因此不再走“预留转核销”，只把实际占用记入车载台账，
+   * 绝不扣减或撤销他人当前的预留与核销。
+   */
+  recordActual(reservation:Reservation){
+    const {segment,use}=reservation;
+    const trip=this.lookup(segment.trip);
+    this.requireLeg(trip,segment);
+    check(use.places>=1&&use.chairs>=0&&use.chairs<=use.places,"load_units",0,"乘车人数或辅助席位无效");
+    handle(this.array(this.used,trip),use,segment,1);
+  }
+
   report(trip:Trip){
     const reserved=this.reserved.get(trip.id);
     const used=this.used.get(trip.id);

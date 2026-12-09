@@ -15,12 +15,17 @@ import {printable} from "./office/print.js";
 import {sheet,reviewSheet,sealSheet,verifySheet,boardingWindow} from "./office/runSheet.js";
 
 import {claims,disputes,sealDisputes,verifyDisputes} from "./office/disputes.js";
+import {reviewRequest,review,sealReview,verifyReview,loadReviewContext,remedyFor} from "./office/review.js";
 
 const journey=["--from","--to","--after","--until","--size","--chairs","--limit"];
 const display=["--title","--party"];
 const hours=["--after","--until"];
 const commands:Record<string,string[]>={
   disputes:["--request"],"seal-disputes":["--request","--output"],"verify-disputes":["--request","--report"],
+  review:["--request","--late","--old"],"seal-review":["--request","--output","--late","--old"],
+  "verify-review":["--request","--report","--late","--old"],
+  "late-review":["--request","--late","--old"],"seal-late-review":["--request","--output","--late","--old"],
+  "verify-late-review":["--request","--report","--late","--old"],remedy:["--id","--at"],
   catalogue:[],convert:["--output"],print:[...display,"--output"],access:["--stop"],rights:["--id"],stranded:["--at"],
   sheet:["--request"],"seal-sheet":["--request","--output"],"verify-sheet":["--request","--report"],boardings:hours,intake:[],plan:journey,ticket:["--id"],trip:["--id"],
   station:["--id",...hours],crowd:hours,transfers:["--stop"],accounts:[],pending:["--at"],
@@ -35,6 +40,10 @@ const help=[
   "disputes --request 乘车异议.json 核对票段",
   "seal-disputes --request 乘车异议.json --output 核定.json",
   "verify-disputes --request 乘车异议.json --report 核定.json",
+  "review --request 迟到核销复核.json [--late 迟到来件.tsv] [--old 旧核账凭单.json] 复核台区分现场与受理时刻",
+  "seal-review --request 迟到核销复核.json --output 改办依据.json [--late 迟到来件.tsv] [--old 旧核账凭单.json]",
+  "verify-review --request 迟到核销复核.json --report 改办依据.json [--late 迟到来件.tsv] [--old 旧核账凭单.json]",
+  "remedy --id 票号 --at 受理时刻 评估旧票改乘下一班的重承诺、可达性与容量",
   "catalogue 查看线路、车站及来源登记",
   "intake 查看运营包接收状态",
   "convert --output 来件.tsv 转换结构化资料",
@@ -85,6 +94,9 @@ class Options {
     const value=this.args.get(key);
     return value?code(value):undefined;
   }
+  optionalPath(key:string){
+    return this.args.get(key);
+  }
   int(key:string,from:number,to:number,defaultValue?:number){
     if(defaultValue!==undefined&&!this.args.has(key)) return defaultValue;
     return digits(this.get(key),from,to);
@@ -115,6 +127,34 @@ async function main(command:string,raw:string[]){
       return {signature:result.signature,claims:result.review.decision.length};
     }
     case "verify-disputes":return verifyDisputes(source,claims(await readJson(options.get("--request"))),await readJson(options.get("--report"),8388608));
+    case "review":
+    case "late-review":{
+      const request=reviewRequest(await readJson(options.get("--request")));
+      const oldPath=options.optionalPath("--old");
+      const oldReport=oldPath?await readJson(oldPath,8*1024*1024):undefined;
+      const ctx=await loadReviewContext(options.optionalPath("--late")??path,oldReport);
+      return review(source,request,ctx);
+    }
+    case "seal-review":
+    case "seal-late-review":{
+      const request=reviewRequest(await readJson(options.get("--request")));
+      const oldPath=options.optionalPath("--old");
+      const oldReport=oldPath?await readJson(oldPath,8*1024*1024):undefined;
+      const ctx=await loadReviewContext(options.optionalPath("--late")??path,oldReport);
+      const result=sealReview(source,request,ctx);
+      await durable(options.get("--output"),JSON.stringify(result,null,2)+"\n");
+      return {signature:result.signature,complete:result.decision.complete,
+        items:result.decision.items.length,newlySettledFare:result.decision.newlySettledFare};
+    }
+    case "verify-review":
+    case "verify-late-review":{
+      const request=reviewRequest(await readJson(options.get("--request")));
+      const oldPath=options.optionalPath("--old");
+      const oldReport=oldPath?await readJson(oldPath,8*1024*1024):undefined;
+      const ctx=await loadReviewContext(options.optionalPath("--late")??path,oldReport);
+      return verifyReview(source,request,ctx,await readJson(options.get("--report"),8*1024*1024));
+    }
+    case "remedy":return remedyFor(source,options.id("--id"),options.int("--at",0,minuteLimit));
     case "access":return accessible(source,options.optional("--stop"));
     case "rights":return rights(source,options.id("--id"));
     case "stranded":return stranded(source,options.int("--at",0,minuteLimit));
